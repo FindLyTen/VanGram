@@ -209,6 +209,9 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 		}
 	}
 
+	const auto statusFile = appDir + QStringLiteral("/tdata/vangram_backup_status.txt");
+	const auto markerFile = appDir + QStringLiteral("/tdata/vangram_last_backup");
+
 	QDir().mkpath(updateDir());
 	QFile f(ps1);
 	if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
@@ -224,10 +227,14 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	s << "$src='" << esc(appDir) << "'\r\n";
 	s << "$out='" << esc(zipPath) << "'\r\n";
 	s << "$exe='" << esc(exePath) << "'\r\n";
+	s << "$status='" << esc(statusFile) << "'\r\n";
+	s << "$marker='" << esc(markerFile) << "'\r\n";
 	s << "$tmp=$env:TEMP+'\\vangram_backup_src'\r\n";
 	s << "while(Get-Process -Id $p -ErrorAction SilentlyContinue){Start-Sleep -Milliseconds 500}\r\n";
 	s << "if(Test-Path $tmp){Remove-Item -Recurse -Force $tmp}\r\n";
-	s << "Copy-Item -Recurse -Force $src $tmp\r\n";
+	s << "Copy-Item -Recurse -Force -Exclude '*.zip','vangram_backup*' $src $tmp\r\n";
+	s << "$zips=Get-ChildItem -Path '$src\\tdata' -Filter 'vangram_backup-*.zip' | Sort-Object CreationTime -Descending\r\n";
+	s << "for($i=2;$i-lt$zips.Count;$i++){$zips[$i]|Remove-Item -Force}\r\n";
 	s << "if(Test-Path ($tmp+'\\tdata\\cache')){Remove-Item -Recurse -Force ($tmp+'\\tdata\\cache')}\r\n";
 	s << "if(Test-Path ($tmp+'\\tdata\\temp')){Remove-Item -Recurse -Force ($tmp+'\\tdata\\temp')}\r\n";
 	s << "if(Test-Path ($tmp+'\\tdata\\user_data\\cache')){Remove-Item -Recurse -Force ($tmp+'\\tdata\\user_data\\cache')}\r\n";
@@ -236,8 +243,15 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	s << "Compress-Archive -Path ($tmp+'\\*') -DestinationPath $out -Force\r\n";
 	s << "Remove-Item -Recurse -Force $tmp\r\n";
 	if (!uploadToken.isEmpty()) {
-		s << "curl.exe -s --max-time 600 -H 'X-Token: " << esc(uploadToken)
-			<< "' -F ('file=@'+$out) 'http://100.97.181.59:3001/backup' 2>$null\r\n";
+		s << "curl.exe -s -S --max-time 600 -H 'X-Token: " << esc(uploadToken)
+			<< "' -F ('file=@'+$out) 'http://100.97.181.59:3001/backup'\r\n";
+		s << "if($LASTEXITCODE -eq 0){\r\n";
+		s << "  Set-Content -Path '$status' -Value ('OK '+Get-Date)\r\n";
+		s << "  Set-Content -Path '$marker' -Value (Get-Date)\r\n";
+		s << "  Remove-Item -Force $out\r\n";
+		s << "} else {\r\n";
+		s << "  Set-Content -Path '$status' -Value ('FAILED '+Get-Date)\r\n";
+		s << "}\r\n";
 	}
 	s << "Start-Process -FilePath $exe\r\n";
 	f.close();

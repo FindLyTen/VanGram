@@ -62,6 +62,19 @@ qint64 lastBackupSecs() {
 	return -1;
 }
 
+QString statusPath() {
+	return settingsDir() + QStringLiteral("/vangram_backup_status.txt");
+}
+
+bool lastBackupFailed() {
+	QFile f(statusPath());
+	if (!f.open(QIODevice::ReadOnly)) {
+		return false;
+	}
+	const auto content = QString::fromUtf8(f.readAll()).trimmed();
+	return content.startsWith(QStringLiteral("FAILED"));
+}
+
 void markBackupNow() {
 	QDir().mkpath(settingsDir());
 	QFile f(markerPath());
@@ -84,9 +97,10 @@ bool maybeBackupOnQuit() {
 	const auto last = lastBackupSecs();
 	const auto due = (last < 0)
 		|| (last >= qint64(config.intervalHours) * 3600);
-	// If we just did a backup (e.g. the helper relaunched us and the user
-	// quits again), let it pass through without another backup.
-	if (!due || (last >= 0 && last < kQuitGraceSeconds)) {
+	if (!due && !lastBackupFailed()) {
+		if (last >= 0 && last < kQuitGraceSeconds) {
+			return false;
+		}
 		return false;
 	}
 
@@ -95,10 +109,6 @@ bool maybeBackupOnQuit() {
 	const auto zip = QCoreApplication::applicationDirPath()
 		+ QStringLiteral("/tdata/vangram_backup-") + stamp
 		+ QStringLiteral(".zip");
-
-	// Write the marker BEFORE starting the flow: the helper relaunches the
-	// app, and a failing upload must not loop backups on every quit.
-	markBackupNow();
 
 	Ayu::Updater::Instance().createBackup(zip, true);
 	return true;
