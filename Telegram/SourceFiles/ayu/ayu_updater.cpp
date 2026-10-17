@@ -199,6 +199,16 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	const auto pid = QString::number(QGuiApplication::applicationPid());
 	const auto ps1 = updateDir() + QStringLiteral("/backup.ps1");
 
+	const auto tokenFile = appDir + QStringLiteral("/tdata/vangram_sync.json");
+	QString uploadToken;
+	QFile tf(tokenFile);
+	if (tf.open(QIODevice::ReadOnly)) {
+		const auto doc = QJsonDocument::fromJson(tf.readAll());
+		if (doc.isObject()) {
+			uploadToken = doc.object().value(QStringLiteral("token")).toString();
+		}
+	}
+
 	QDir().mkpath(updateDir());
 	QFile f(ps1);
 	if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
@@ -225,8 +235,10 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	s << "if(Test-Path $out){Remove-Item -Force $out}\r\n";
 	s << "Compress-Archive -Path ($tmp+'\\*') -DestinationPath $out -Force\r\n";
 	s << "Remove-Item -Recurse -Force $tmp\r\n";
-	// Best-effort upload to the VPS receiver (Tailscale-only) -> Mega.
-	s << "curl.exe -s --max-time 600 -H 'X-Token: WNoYMFnDra0ieat1LHaXBCrIF7C_YF-e' -F ('file=@'+$out) 'http://100.97.181.59:3001/backup' 2>$null\r\n";
+	if (!uploadToken.isEmpty()) {
+		s << "curl.exe -s --max-time 600 -H 'X-Token: " << esc(uploadToken)
+			<< "' -F ('file=@'+$out) 'http://100.97.181.59:3001/backup' 2>$null\r\n";
+	}
 	s << "Start-Process -FilePath $exe\r\n";
 	f.close();
 

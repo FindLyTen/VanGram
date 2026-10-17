@@ -15,9 +15,23 @@ namespace TagsSync {
 namespace {
 
 constexpr auto kBaseUrl = "http://100.97.181.59:3001";
-// Token mirrors the one used by auto-backup (ayu_updater.cpp).
-// Loaded lazily from an embedded constant; keep in sync with the receiver.
-constexpr auto kToken = "WNoYMFnDra0ieat1LHaXBCrIF7C_YF-e";
+
+QString syncTokenFilePath() {
+	return QCoreApplication::applicationDirPath()
+		+ QStringLiteral("/tdata/vangram_sync.json");
+}
+
+QString loadSyncToken() {
+	QFile f(syncTokenFilePath());
+	if (!f.open(QIODevice::ReadOnly)) {
+		return QString();
+	}
+	const auto doc = QJsonDocument::fromJson(f.readAll());
+	if (!doc.isObject()) {
+		return QString();
+	}
+	return doc.object().value(QStringLiteral("token")).toString();
+}
 
 QString tagsFilePath() {
 	return QCoreApplication::applicationDirPath()
@@ -37,7 +51,10 @@ QNetworkRequest makeRequest(const QString &path) {
 	req.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
 		QNetworkRequest::NoLessSafeRedirectPolicy);
-	req.setRawHeader("X-Token", kToken);
+	const auto token = loadSyncToken();
+	if (!token.isEmpty()) {
+		req.setRawHeader("X-Token", token.toUtf8());
+	}
 	req.setHeader(
 		QNetworkRequest::ContentTypeHeader,
 		QStringLiteral("application/json"));
@@ -88,6 +105,9 @@ void saveLocal(const QJsonObject &tags) {
 } // namespace
 
 bool Push(const QJsonObject &tags) {
+	if (loadSyncToken().isEmpty()) {
+		return true;
+	}
 	QJsonObject payload;
 	payload.insert(QStringLiteral("tags"), tags);
 	const auto data = QJsonDocument(payload).toJson(QJsonDocument::Compact);
@@ -103,6 +123,12 @@ bool PushFromFile() {
 }
 
 void Pull(Fn<void(QJsonObject)> done) {
+	if (loadSyncToken().isEmpty()) {
+		if (done) {
+			done(loadLocal());
+		}
+		return;
+	}
 	auto reply = nam().get(makeRequest(QStringLiteral("/tags")));
 	QObject::connect(reply, &QNetworkReply::finished, reply, [=] {
 		reply->deleteLater();
