@@ -31,9 +31,9 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtGui/QGuiApplication>
+#include <QtCore/QRandomGenerator>
 
 #include <algorithm>
-#include <random>
 
 namespace Ayu::Passwords {
 namespace {
@@ -50,6 +50,48 @@ QString storePath() {
 		+ QStringLiteral("/tdata/vangram_passwords.json");
 }
 
+QString keyFilePath() {
+	return QCoreApplication::applicationDirPath()
+		+ QStringLiteral("/tdata/vangram_2fa.key");
+}
+
+QByteArray loadKey() {
+	QFile f(keyFilePath());
+	if (f.open(QIODevice::ReadOnly)) {
+		return f.readAll();
+	}
+	QByteArray key;
+	key.resize(32);
+	for (int i = 0; i < key.size(); ++i) {
+		key[i] = static_cast<char>(QRandomGenerator::system()->generate() & 0xff);
+	}
+	QDir().mkpath(
+		QCoreApplication::applicationDirPath() + QStringLiteral("/tdata"));
+	QFile out(keyFilePath());
+	if (out.open(QIODevice::WriteOnly)) {
+		out.write(key);
+	}
+	return key;
+}
+
+QByteArray xorCrypt(const QByteArray &data, const QByteArray &key) {
+	QByteArray out;
+	out.reserve(data.size());
+	for (int i = 0; i < data.size(); ++i) {
+		out.append(data[i] ^ key[i % key.size()]);
+	}
+	return out;
+}
+
+QString encryptPassword(const QString &password, const QByteArray &key) {
+	return xorCrypt(password.toUtf8(), key).toHex();
+}
+
+QString decryptPassword(const QString &encrypted, const QByteArray &key) {
+	return QString::fromUtf8(
+		xorCrypt(QByteArray::fromHex(encrypted.toLatin1()), key));
+}
+
 QMap<quint64, Entry> &store() {
 	static QMap<quint64, Entry> map;
 	static bool loaded = false;
@@ -61,8 +103,10 @@ QMap<quint64, Entry> &store() {
 			for (auto it = obj.begin(); it != obj.end(); ++it) {
 				if (it.value().isObject()) {
 					const auto o = it.value().toObject();
+					const auto &key = loadKey();
 					map[it.key().toULongLong()] = {
-						o.value(QStringLiteral("password")).toString(),
+						decryptPassword(
+							o.value(QStringLiteral("password")).toString(), key),
 						o.value(QStringLiteral("label")).toString(),
 						o.value(QStringLiteral("notes")).toString(),
 						o.value(QStringLiteral("updatedAt")).toString(),
@@ -78,7 +122,8 @@ void saveStore() {
 	QJsonObject obj;
 	for (auto it = store().constBegin(); it != store().constEnd(); ++it) {
 		QJsonObject o;
-		o[QStringLiteral("password")] = it.value().password;
+		const auto &key = loadKey();
+		o[QStringLiteral("password")] = encryptPassword(it.value().password, key);
 		o[QStringLiteral("label")] = it.value().label;
 		o[QStringLiteral("notes")] = it.value().notes;
 		o[QStringLiteral("updatedAt")] = it.value().updatedAt;
@@ -183,11 +228,9 @@ std::vector<AccountInfo> accountInfos() {
 QString GeneratePassword(int length) {
 	const auto chars = QStringLiteral(
 		"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789");
-	auto rng = std::mt19937(std::random_device()());
-	std::uniform_int_distribution<int> dist(0, chars.size() - 1);
 	QString out;
 	for (auto i = 0; i < length; ++i) {
-		out += chars[dist(rng)];
+		out += chars[QRandomGenerator::system()->bounded(chars.size())];
 	}
 	return out;
 }

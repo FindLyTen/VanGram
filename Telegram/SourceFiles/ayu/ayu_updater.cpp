@@ -232,7 +232,7 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	s << "$tmp=$env:TEMP+'\\vangram_backup_src'\r\n";
 	s << "while(Get-Process -Id $p -ErrorAction SilentlyContinue){Start-Sleep -Milliseconds 500}\r\n";
 	s << "if(Test-Path $tmp){Remove-Item -Recurse -Force $tmp}\r\n";
-	s << "Copy-Item -Recurse -Force -Exclude '*.zip','vangram_backup*' $src $tmp\r\n";
+	s << "Copy-Item -Recurse -Force -Exclude '*.zip','vangram_backup*','vangram_2fa.key' $src $tmp\r\n";
 	s << "$zips=Get-ChildItem -Path '$src\\tdata' -Filter 'vangram_backup-*.zip' | Sort-Object CreationTime -Descending\r\n";
 	s << "for($i=2;$i-lt$zips.Count;$i++){$zips[$i]|Remove-Item -Force}\r\n";
 	s << "if(Test-Path ($tmp+'\\tdata\\cache')){Remove-Item -Recurse -Force ($tmp+'\\tdata\\cache')}\r\n";
