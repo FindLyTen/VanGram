@@ -89,15 +89,13 @@ void init() {
 	started = true;
 
 	const auto timer = new QTimer(qApp);
-	const auto restart = [timer] {
-		timer->setInterval(std::chrono::hours(loadIntervalHours()));
-		timer->start();
-	};
 	QObject::connect(timer, &QTimer::timeout, timer, runForAllAccounts);
 
-	// First pass shortly after startup (give sessions time to sync the
-	// dialog list), then repeat on the configured interval.
-	QTimer::singleShot(10 * 60 * 1000, timer, restart);
+	QTimer::singleShot(10 * 60 * 1000, timer, [timer] {
+		runForAllAccounts();
+		timer->setInterval(std::chrono::hours(loadIntervalHours()));
+		timer->start();
+	});
 }
 
 } // namespace Ayu::ArchiveReader
