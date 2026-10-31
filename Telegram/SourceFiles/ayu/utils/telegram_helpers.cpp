@@ -718,6 +718,14 @@ bool isMessageSavable(const not_null<HistoryItem*> item) {
 		return false;
 	}
 
+	// VanGram: do not preserve the user's own outgoing messages — deleting
+	// them on any device must remove them everywhere. Deletions of other
+	// people's messages made on a phone cannot be told apart from deletions
+	// made by those people (same server update), so they are still saved.
+	if (item->out()) {
+		return false;
+	}
+
 	const auto peer = item->history()->peer;
 
 	// VanGram: never preserve deletions in Saved Messages — they must
