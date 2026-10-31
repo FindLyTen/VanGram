@@ -9,6 +9,7 @@
 #include "ayu/ayu_lang.h"
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_ui_settings.h"
+#include "ayu/ayu_updater.h"
 #include "ayu/ayu_worker.h"
 #include "ayu/data/ayu_database.h"
 #include "ayu/features/archive_reader/archive_reader.h"
@@ -141,6 +142,11 @@ void initAutoBackup() {
 		return;
 	}
 	started = true;
+	// Create the updater eagerly at startup: the quit hook calls
+	// Ayu::Updater::Instance(), which otherwise would allocate the Updater
+	// and a QNetworkAccessManager for the first time during teardown, after
+	// Core::Application has already been destroyed.
+	Ayu::Updater::Instance();
 	QObject::connect(
 		QCoreApplication::instance(),
 		&QCoreApplication::aboutToQuit,
