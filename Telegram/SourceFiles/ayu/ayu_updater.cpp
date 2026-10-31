@@ -199,16 +199,6 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	const auto pid = QString::number(QGuiApplication::applicationPid());
 	const auto ps1 = updateDir() + QStringLiteral("/backup.ps1");
 
-	const auto tokenFile = appDir + QStringLiteral("/tdata/vangram_sync.json");
-	QString uploadToken;
-	QFile tf(tokenFile);
-	if (tf.open(QIODevice::ReadOnly)) {
-		const auto doc = QJsonDocument::fromJson(tf.readAll());
-		if (doc.isObject()) {
-			uploadToken = doc.object().value(QStringLiteral("token")).toString();
-		}
-	}
-
 	const auto statusFile = appDir + QStringLiteral("/tdata/vangram_backup_status.txt");
 	const auto markerFile = appDir + QStringLiteral("/tdata/vangram_last_backup");
 
@@ -242,17 +232,15 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	s << "if(Test-Path $out){Remove-Item -Force $out}\r\n";
 	s << "Compress-Archive -Path ($tmp+'\\*') -DestinationPath $out -Force\r\n";
 	s << "Remove-Item -Recurse -Force $tmp\r\n";
-	if (!uploadToken.isEmpty()) {
-		s << "curl.exe -s -S --max-time 600 -H 'X-Token: " << esc(uploadToken)
-			<< "' -F ('file=@'+$out) 'http://100.97.181.59:3001/backup'\r\n";
-		s << "if($LASTEXITCODE -eq 0){\r\n";
-		s << "  Set-Content -Path '$status' -Value ('OK '+Get-Date)\r\n";
-		s << "  Set-Content -Path '$marker' -Value (Get-Date)\r\n";
-		s << "  Remove-Item -Force $out\r\n";
-		s << "} else {\r\n";
-		s << "  Set-Content -Path '$status' -Value ('FAILED '+Get-Date)\r\n";
-		s << "}\r\n";
-	}
+	s << "curl.exe -s -S --max-time 600 -F ('file=@'+$out) 'http://100.97.181.59:3001/backup'\r\n";
+	s << "if($LASTEXITCODE -eq 0){\r\n";
+	s << "  Set-Content -Path '$status' -Value ('OK '+Get-Date)\r\n";
+	s << "  Set-Content -Path '$marker' -Value (Get-Date)\r\n";
+	s << "  Remove-Item -Force $out\r\n";
+	s << "} else {\r\n";
+	s << "  Set-Content -Path '$status' -Value ('FAILED '+Get-Date)\r\n";
+	s << "  Set-Content -Path '$marker' -Value (Get-Date)\r\n";
+	s << "}\r\n";
 	s << "Start-Process -FilePath $exe\r\n";
 	f.close();
 

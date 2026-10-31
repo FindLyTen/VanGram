@@ -5,7 +5,6 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
-#include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -29,8 +28,6 @@ QString configPath() {
 }
 
 constexpr auto kDefaultIntervalHours = 24;
-// Quitting again soon after a backup must not trigger another one.
-constexpr auto kQuitGraceSeconds = 10 * 60;
 
 struct Config {
 	bool enabled = true;
@@ -62,32 +59,11 @@ qint64 lastBackupSecs() {
 	return -1;
 }
 
-QString statusPath() {
-	return settingsDir() + QStringLiteral("/vangram_backup_status.txt");
-}
-
-bool lastBackupFailed() {
-	QFile f(statusPath());
-	if (!f.open(QIODevice::ReadOnly)) {
-		return false;
-	}
-	const auto content = QString::fromUtf8(f.readAll()).trimmed();
-	return content.startsWith(QStringLiteral("FAILED"));
-}
-
-void markBackupNow() {
-	QDir().mkpath(settingsDir());
-	QFile f(markerPath());
-	if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-		f.write(QDateTime::currentDateTime().toString().toUtf8());
-	}
-}
-
-} // namespace
-
 qint64 secondsSinceLastBackup() {
 	return lastBackupSecs();
 }
+
+} // namespace
 
 bool maybeBackupOnQuit() {
 	const auto config = loadConfig();
@@ -97,10 +73,7 @@ bool maybeBackupOnQuit() {
 	const auto last = lastBackupSecs();
 	const auto due = (last < 0)
 		|| (last >= qint64(config.intervalHours) * 3600);
-	if (!due && !lastBackupFailed()) {
-		if (last >= 0 && last < kQuitGraceSeconds) {
-			return false;
-		}
+	if (!due) {
 		return false;
 	}
 
