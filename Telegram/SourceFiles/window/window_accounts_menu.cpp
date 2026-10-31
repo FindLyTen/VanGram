@@ -495,8 +495,9 @@ base::unique_qptr<Ui::SettingsButton> AccountsMenu::prepareButton(
 			active ? st::windowAccountsActiveButton : st::mainMenuAddAccountButton)));
 	const auto raw = button.get();
 
-	// VanGram: account tag (right side). Replaces the unread badge — the
-	// tag ("what this account is for") is more useful in this sidebar.
+	// VanGram: account tag on the right side of the row, with the unread
+	// counter next to it. Colour = accent when unmuted chats are unread,
+	// grey when all unread are muted; hidden at 0 (Telegram "99+" style).
 	const auto tagHolder = Settings::Badge::AddRight(raw, 0);
 	tagHolder->show();
 	const auto tagLabel = Ui::CreateChild<Ui::FlatLabel>(
@@ -510,9 +511,34 @@ base::unique_qptr<Ui::SettingsButton> AccountsMenu::prepareButton(
 	tagLabel->setMaximumWidth(150);
 	tagLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
 	tagLabel->show();
-	tagLabel->sizeValue(
-	) | rpl::on_next([=](const QSize &s) {
-		tagHolder->resize(s);
+
+	// Unread counter: per-session number + muted flag, painted by the
+	// existing unread-badge widget (same look as the chat list).
+	const auto badge = Settings::Badge::CreateUnread(tagHolder,
+		rpl::single(rpl::empty)
+		| rpl::then(session->data().unreadBadgeChanges())
+		| rpl::map([=] {
+			auto &owner = session->data();
+			return Settings::Badge::UnreadBadge{
+				owner.unreadWithMentionsBadge(),
+				owner.unreadWithMentionsBadgeMuted(),
+			};
+		}));
+
+	constexpr auto kBadgeGap = 6;
+	rpl::combine(
+		tagLabel->sizeValue(),
+		badge->sizeValue(),
+		badge->shownValue()
+	) | rpl::on_next([=](const QSize &tagSize, const QSize &badgeSize, bool shown) {
+		const auto height = qMax(tagSize.height(), badgeSize.height());
+		tagLabel->move(0, (height - tagSize.height()) / 2);
+		if (shown) {
+			badge->move(tagSize.width() + kBadgeGap,
+				(height - badgeSize.height()) / 2);
+		}
+		tagHolder->resize(tagSize.width()
+			+ (shown ? kBadgeGap + badgeSize.width() : 0), height);
 	}, tagHolder->lifetime());
 
 
