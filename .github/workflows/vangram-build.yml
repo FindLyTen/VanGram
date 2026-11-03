@@ -149,18 +149,19 @@ jobs:
           %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-release silent qt6
 
       - name: Free up some disk space.
+        if: always()
         shell: bash
         run: find $LibrariesPath '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' ')' -type f ')' -o -empty ')' -delete
 
       - name: ThirdParty cache (save, survives build failure).
-        if: always() && steps.libs.outcome == 'success' && steps.cache-third-party.outputs.cache-hit != 'true'
+        if: always() && steps.cache-third-party.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.TBUILD }}/ThirdParty
-          key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
+          key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Libraries cache (save, survives build failure).
-        if: always() && steps.libs.outcome == 'success' && steps.cache-libs.outputs.cache-hit != 'true'
+        if: always() && steps.cache-libs.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -169,16 +170,16 @@ jobs:
             !${{ env.LibrariesPath }}/[qQ]t[_-]*
             ${{ env.LibrariesPath }}/cache_keys/*
             !${{ env.LibrariesPath }}/cache_keys/[qQ]t[_-]*
-          key: ${{ runner.OS }}-x64-libs-${{ env.CACHE_KEY }}
+          key: ${{ runner.OS }}-x64-libs-${{ env.CACHE_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Qt cache (save, survives build failure).
-        if: always() && steps.libs.outcome == 'success' && steps.cache-qt.outputs.cache-hit != 'true'
+        if: always() && steps.cache-qt.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             ${{ env.LibrariesPath }}/[qQ]t[_-]*
             ${{ env.LibrariesPath }}/cache_keys/[qQ]t[_-]*
-          key: ${{ runner.OS }}-x64-qt6-${{ env.CACHE_KEY }}
+          key: ${{ runner.OS }}-x64-qt6-${{ env.CACHE_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: VanGram build.
         if: env.ONLY_CACHE == 'false'
