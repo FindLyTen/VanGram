@@ -209,6 +209,27 @@ jobs:
           move %OUT%\AyuGram.exe artifact\Vangram.exe
           if exist %OUT%\Updater.exe move %OUT%\Updater.exe artifact\
 
+      - name: Collect PDB.
+        if: always() && env.UPLOAD_ARTIFACT == 'true'
+        shell: cmd
+        continue-on-error: true
+        run: |
+          set OUT=%TBUILD%\%REPO_NAME%\out\Debug
+          mkdir pdb
+          dir %OUT%\*.pdb
+          copy %OUT%\AyuGram.pdb pdb\
+          copy %OUT%\Updater.pdb pdb\
+
+      - uses: actions/upload-artifact@v4
+        name: Upload PDB artifact.
+        if: always() && env.UPLOAD_ARTIFACT == 'true'
+        continue-on-error: true
+        with:
+          name: VanGram-pdb
+          path: pdb/
+          retention-days: 14
+          if-no-files-found: warn
+
       - uses: actions/upload-artifact@v4
         name: Upload artifact.
         if: env.UPLOAD_ARTIFACT == 'true'
