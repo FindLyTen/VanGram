@@ -30,7 +30,7 @@ QString configPath() {
 constexpr auto kDefaultIntervalHours = 24;
 
 struct Config {
-	bool enabled = true;
+	bool enabled = false;
 	int intervalHours = kDefaultIntervalHours;
 };
 
@@ -39,7 +39,7 @@ Config loadConfig() {
 	QFile f(configPath());
 	if (f.open(QIODevice::ReadOnly)) {
 		const auto obj = QJsonDocument::fromJson(f.readAll()).object();
-		c.enabled = obj.value(QStringLiteral("enabled")).toBool(true);
+		c.enabled = obj.value(QStringLiteral("enabled")).toBool(false);
 		const auto h = obj.value(QStringLiteral("intervalHours")).toInt(
 			kDefaultIntervalHours);
 		c.intervalHours = std::clamp(h, 6, 24 * 7);
@@ -50,10 +50,14 @@ Config loadConfig() {
 qint64 lastBackupSecs() {
 	QFile f(markerPath());
 	if (f.open(QIODevice::ReadOnly)) {
-		const auto dt = QDateTime::fromString(
-			QString::fromUtf8(f.readAll()).trimmed());
+		const auto text = QString::fromUtf8(f.readAll()).trimmed();
+		const auto dt = QDateTime::fromString(text, Qt::ISODate);
 		if (dt.isValid()) {
 			return dt.secsTo(QDateTime::currentDateTime());
+		}
+		const auto legacy = QDateTime::fromString(text);
+		if (legacy.isValid()) {
+			return legacy.secsTo(QDateTime::currentDateTime());
 		}
 	}
 	return -1;

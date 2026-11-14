@@ -219,11 +219,12 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	s << "$exe='" << esc(exePath) << "'\r\n";
 	s << "$status='" << esc(statusFile) << "'\r\n";
 	s << "$marker='" << esc(markerFile) << "'\r\n";
+	s << "$relaunch=" << (silent ? "$false" : "$true") << "\r\n";
 	s << "$tmp=$env:TEMP+'\\vangram_backup_src'\r\n";
 	s << "while(Get-Process -Id $p -ErrorAction SilentlyContinue){Start-Sleep -Milliseconds 500}\r\n";
 	s << "if(Test-Path $tmp){Remove-Item -Recurse -Force $tmp}\r\n";
 	s << "Copy-Item -Recurse -Force -Exclude '*.zip','vangram_backup*','vangram_2fa.key' $src $tmp\r\n";
-	s << "$zips=Get-ChildItem -Path '$src\\tdata' -Filter 'vangram_backup-*.zip' | Sort-Object CreationTime -Descending\r\n";
+	s << "$zips=Get-ChildItem -Path ($src+'\\tdata') -Filter 'vangram_backup-*.zip' | Sort-Object CreationTime -Descending\r\n";
 	s << "for($i=2;$i-lt$zips.Count;$i++){$zips[$i]|Remove-Item -Force}\r\n";
 	s << "if(Test-Path ($tmp+'\\tdata\\cache')){Remove-Item -Recurse -Force ($tmp+'\\tdata\\cache')}\r\n";
 	s << "if(Test-Path ($tmp+'\\tdata\\temp')){Remove-Item -Recurse -Force ($tmp+'\\tdata\\temp')}\r\n";
@@ -232,16 +233,16 @@ void Updater::createBackup(const QString &zipPath, bool silent) {
 	s << "if(Test-Path $out){Remove-Item -Force $out}\r\n";
 	s << "Compress-Archive -Path ($tmp+'\\*') -DestinationPath $out -Force\r\n";
 	s << "Remove-Item -Recurse -Force $tmp\r\n";
-	s << "curl.exe -s -S --max-time 600 -F ('file=@'+$out) 'http://100.97.181.59:3001/backup'\r\n";
+	s << "curl.exe -s -S --fail --max-time 600 -F ('file=@'+$out) 'http://100.97.181.59:3001/backup'\r\n";
 	s << "if($LASTEXITCODE -eq 0){\r\n";
-	s << "  Set-Content -Path '$status' -Value ('OK '+Get-Date)\r\n";
-	s << "  Set-Content -Path '$marker' -Value (Get-Date)\r\n";
+	s << "  Set-Content -Path $status -Value ('OK '+(Get-Date).ToString('s'))\r\n";
+	s << "  Set-Content -Path $marker -Value ((Get-Date).ToString('s'))\r\n";
 	s << "  Remove-Item -Force $out\r\n";
 	s << "} else {\r\n";
-	s << "  Set-Content -Path '$status' -Value ('FAILED '+Get-Date)\r\n";
-	s << "  Set-Content -Path '$marker' -Value (Get-Date)\r\n";
+	s << "  Set-Content -Path $status -Value ('FAILED '+(Get-Date).ToString('s'))\r\n";
+	s << "  Set-Content -Path $marker -Value ((Get-Date).ToString('s'))\r\n";
 	s << "}\r\n";
-	s << "Start-Process -FilePath $exe\r\n";
+	s << "if($relaunch){Start-Process -FilePath $exe}\r\n";
 	f.close();
 
 	if (!silent) {

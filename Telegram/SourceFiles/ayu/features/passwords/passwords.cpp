@@ -58,7 +58,15 @@ QString keyFilePath() {
 QByteArray loadKey() {
 	QFile f(keyFilePath());
 	if (f.open(QIODevice::ReadOnly)) {
-		return f.readAll();
+		const auto key = f.readAll();
+		f.close();
+		if (key.size() == 32) {
+			return key;
+		}
+		// Wrong-size key file: keep it as .bad, never overwrite silently.
+		if (!QFile::rename(keyFilePath(), keyFilePath() + QStringLiteral(".bad"))) {
+			return QByteArray();
+		}
 	}
 	QByteArray key;
 	key.resize(32);
@@ -68,13 +76,18 @@ QByteArray loadKey() {
 	QDir().mkpath(
 		QCoreApplication::applicationDirPath() + QStringLiteral("/tdata"));
 	QFile out(keyFilePath());
-	if (out.open(QIODevice::WriteOnly)) {
-		out.write(key);
+	if (!out.open(QIODevice::WriteOnly)) {
+		return QByteArray();
 	}
+	out.write(key);
+	out.close();
 	return key;
 }
 
 QByteArray xorCrypt(const QByteArray &data, const QByteArray &key) {
+	if (key.isEmpty()) {
+		return QByteArray();
+	}
 	QByteArray out;
 	out.reserve(data.size());
 	for (int i = 0; i < data.size(); ++i) {
@@ -119,6 +132,9 @@ QMap<quint64, Entry> &store() {
 }
 
 void saveStore() {
+	if (loadKey().isEmpty()) {
+		return;
+	}
 	QJsonObject obj;
 	for (auto it = store().constBegin(); it != store().constEnd(); ++it) {
 		QJsonObject o;
