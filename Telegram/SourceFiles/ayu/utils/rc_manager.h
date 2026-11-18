@@ -24,8 +24,8 @@ class RCManager final : public QObject
 	Q_OBJECT
 public:
 	static RCManager &getInstance() {
-		static RCManager instance;
-		return instance;
+		static const auto instance = new RCManager();
+		return *instance;
 	}
 
 	RCManager(const RCManager &) = delete;

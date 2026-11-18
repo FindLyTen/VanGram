@@ -632,7 +632,11 @@ int Launcher::executeApplication() {
 	Sandbox sandbox(arguments.count(), arguments.values());
 	Ui::MainQueueProcessor processor;
 	base::ConcurrentTimerEnvironment environment;
-	return sandbox.start();
+	const auto result = sandbox.start();
+	// Static destructors run after this point and must not log
+	// through the already destroyed Integration instance.
+	qInstallMessageHandler(nullptr);
+	return result;
 }
 
 } // namespace Core
