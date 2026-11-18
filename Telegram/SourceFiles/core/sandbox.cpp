@@ -425,22 +425,29 @@ void Sandbox::newInstanceConnected() {
 		connect(
 			client,
 			&QLocalSocket::readyRead,
+			client,
 			[=] { readClients(); });
 		connect(
 			client,
 			&QLocalSocket::disconnected,
+			client,
 			[=] { removeClients(); });
 	}
 }
 
 void Sandbox::readClients() {
 	// This method can be called before Application is constructed.
+	// It runs nested event loops (execExternal): clients may vanish mid-loop.
 	QList<QUrl> startUrls;
-	for (LocalClients::iterator i = _localClients.begin(), e = _localClients.end(); i != e; ++i) {
-		i->second.append(i->first->readAll());
-		if (i->second.size()) {
-			bool activationRequired = false;
-			QString cmds(QString::fromLatin1(i->second));
+	for (auto index = 0; index != int(_localClients.size()); ++index) {
+		const auto socket = _localClients.at(index).first.data();
+		if (!socket) {
+			continue;
+		}
+		auto buffer = _localClients.at(index).second + socket->readAll();
+		bool activationRequired = false;
+		if (buffer.size()) {
+			QString cmds(QString::fromLatin1(buffer));
 			int32 from = 0, l = cmds.length();
 			for (int32 to = cmds.indexOf(QChar(';'), from); to >= from; to = (from < l) ? cmds.indexOf(QChar(';'), from) : -1) {
 				auto cmd = base::StringViewMid(cmds, from, to - from);
@@ -448,7 +455,9 @@ void Sandbox::readClients() {
 					const auto processId = QApplication::applicationPid();
 					const auto windowId = execExternal(cmds.mid(from + 4, to - from - 4));
 					const auto response = u"RES:%1_%2;"_q.arg(processId).arg(windowId).toLatin1();
-					i->first->write(response.data(), response.size());
+					if (socket) {
+						socket->write(response.data(), response.size());
+					}
 				} else if (cmd.startsWith(u"XDG_ACTIVATION_TOKEN:"_q)) {
 					qputenv("XDG_ACTIVATION_TOKEN", QByteArray::fromBase64(cmds.mid(from + 21, to - from - 21).toLatin1()));
 				} else if (cmd.startsWith(u"OPEN:"_q)) {
@@ -462,14 +471,19 @@ void Sandbox::readClients() {
 				from = to + 1;
 			}
 			if (from > 0) {
-				i->second = i->second.mid(from);
+				buffer = buffer.mid(from);
 			}
 			const auto processId = QApplication::applicationPid();
 			const auto windowId = activationRequired
 				? execExternal("show")
 				: 0;
 			const auto response = u"RES:%1_%2;"_q.arg(processId).arg(windowId).toLatin1();
-			i->first->write(response.data(), response.size());
+			if (socket) {
+				socket->write(response.data(), response.size());
+			}
+		}
+		if (index < int(_localClients.size()) && _localClients.at(index).first.data() == socket) {
+			_localClients[index].second = buffer;
 		}
 	}
 	cRefStartUrls() << base::take(startUrls);
@@ -482,7 +496,7 @@ void Sandbox::removeClients() {
 	DEBUG_LOG(("Sandbox Info: remove clients slot called, clients %1"
 		).arg(_localClients.size()));
 	for (auto i = _localClients.begin(), e = _localClients.end(); i != e;) {
-		if (i->first->state() != QLocalSocket::ConnectedState) {
+		if (!i->first.data() || i->first->state() != QLocalSocket::ConnectedState) {
 			DEBUG_LOG(("Sandbox Info: removing client"));
 			i = _localClients.erase(i);
 			e = _localClients.end();
@@ -632,7 +646,9 @@ void Sandbox::closeApplication() {
 
 	_localServer.close();
 	for (const auto &localClient : base::take(_localClients)) {
-		localClient.first->close();
+		if (localClient.first.data()) {
+			localClient.first->close();
+		}
 	}
 	_localClients.clear();
 

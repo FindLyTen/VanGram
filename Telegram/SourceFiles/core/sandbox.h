@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtNetwork/QLocalServer>
 #include <QtNetwork/QLocalSocket>
 #include <QtCore/QAbstractNativeEventFilter>
+#include <QtCore/QPointer>
 
 class QLockFile;
 
@@ -70,7 +71,7 @@ protected:
 	bool event(QEvent *e) override;
 
 private:
-	typedef QPair<QLocalSocket*, QByteArray> LocalClient;
+	typedef QPair<QPointer<QLocalSocket>, QByteArray> LocalClient;
 	typedef QList<LocalClient> LocalClients;
 
 	struct PostponedCall {
