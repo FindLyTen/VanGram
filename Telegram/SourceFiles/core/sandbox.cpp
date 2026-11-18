@@ -439,7 +439,7 @@ void Sandbox::readClients() {
 	// This method can be called before Application is constructed.
 	// It runs nested event loops (execExternal): clients may vanish mid-loop.
 	QList<QUrl> startUrls;
-	for (auto index = 0; index != int(_localClients.size()); ++index) {
+	for (auto index = 0; index < int(_localClients.size()); ++index) {
 		const auto socket = _localClients.at(index).first.data();
 		if (!socket) {
 			continue;
