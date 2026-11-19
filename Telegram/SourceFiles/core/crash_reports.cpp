@@ -12,8 +12,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/launcher.h"
 
 #include <signal.h>
+#include <chrono>
 #include <new>
 #include <mutex>
+#include <thread>
 
 #ifndef TDESKTOP_DISABLE_CRASH_REPORTS
 #ifdef Q_OS_WIN
@@ -434,13 +436,29 @@ Status Restart() {
 		return Started;
 	}
 
+	// The report file may be briefly locked by an antivirus or by the
+	// previous instance that is still finishing its exit (this happens
+	// right after a self-update relaunch), so retry a few times instead
+	// of refusing to start the application.
+	constexpr auto kOpenAttempts = 5;
+	constexpr auto kOpenDelayMs = 400;
+	for (auto attempt = 0; attempt != kOpenAttempts; ++attempt) {
 #ifdef Q_OS_WIN
-	if (_wfopen_s(&ReportFile, ReportPath.toStdWString().c_str(), L"wb") != 0) {
-		ReportFile = nullptr;
-	}
+		if (_wfopen_s(&ReportFile, ReportPath.toStdWString().c_str(), L"wb") == 0) {
+			break;
+		}
 #else // Q_OS_WIN
-	ReportFile = fopen(QFile::encodeName(ReportPath).constData(), "wb");
+		ReportFile = fopen(QFile::encodeName(ReportPath).constData(), "wb");
+		if (ReportFile) {
+			break;
+		}
 #endif // else for Q_OS_WIN
+		ReportFile = nullptr;
+		if (attempt + 1 != kOpenAttempts) {
+			std::this_thread::sleep_for(
+				std::chrono::milliseconds(kOpenDelayMs));
+		}
+	}
 	if (ReportFile) {
 #ifdef Q_OS_WIN
 		ReportFileNo = _fileno(ReportFile);
