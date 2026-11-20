@@ -155,36 +155,32 @@ jobs:
           key: ${{ runner.OS }}-x64-qt6-${{ env.CACHE_KEY }}
           restore-keys: ${{ runner.OS }}-x64-qt6-
 
-      - name: Ensure ATL headers (needed by breakpad Release build).
+      - name: Ensure ATL headers for the build toolset (breakpad Release).
         shell: pwsh
         run: |
           $atl = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($atl) {
-            Write-Host "ATL present: $($atl.FullName)"
-            exit 0
-          }
-          Write-Host "ATL not found, installing VC.ATLMFC component..."
-          $installer = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe"
-          $vs = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\Common7\IDE\devenv.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $vs) {
-            Write-Host "Visual Studio install not found"
+          if (-not $atl) {
+            Write-Host "No ATL headers anywhere on the image"
             exit 1
           }
-          $installPath = Split-Path (Split-Path (Split-Path $vs.FullName -Parent) -Parent) -Parent
-          Write-Host "Install path: $installPath"
-          $proc = Start-Process -FilePath $installer -ArgumentList @(
-            'modify', '--installPath', $installPath,
-            '--add', 'Microsoft.VisualStudio.Component.VC.ATLMFC',
-            '--quiet', '--norestart', '--nocache'
-          ) -Wait -PassThru
-          Write-Host "installer exit code: $($proc.ExitCode)"
-          $atl = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($atl) {
-            Write-Host "ATL installed: $($atl.FullName)"
-          } else {
-            Write-Host "ATL still missing"
-            exit 1
+          $src = Split-Path $atl.FullName -Parent
+          Write-Host "ATL source: $src"
+          $toolsets = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*" -Directory | ForEach-Object { $_.FullName }
+          foreach ($ts in $toolsets) {
+            $dst = Join-Path $ts "atlmfc\include"
+            if (Test-Path (Join-Path $dst "atlbase.h")) {
+              Write-Host "OK, ATL already in $ts"
+              continue
+            }
+            Write-Host "Copying ATL headers into $ts"
+            New-Item -ItemType Directory -Force -Path $dst | Out-Null
+            Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force
+            if (-not (Test-Path (Join-Path $dst "atlbase.h"))) {
+              Write-Host "Failed to place ATL headers into $ts"
+              exit 1
+            }
           }
+          Write-Host "ATL headers are in place for all toolsets"
 
       - name: Libraries.
         id: libs
