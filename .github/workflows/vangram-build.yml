@@ -155,32 +155,39 @@ jobs:
           key: ${{ runner.OS }}-x64-qt6-${{ env.CACHE_KEY }}
           restore-keys: ${{ runner.OS }}-x64-qt6-
 
-      - name: Ensure ATL headers for the build toolset (breakpad Release).
+      - name: Ensure ATL for every build toolset (breakpad Release).
         shell: pwsh
         run: |
           $atl = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $atl) {
-            Write-Host "No ATL headers anywhere on the image"
+            Write-Host "No ATL anywhere on the image"
             exit 1
           }
-          $src = Split-Path $atl.FullName -Parent
-          Write-Host "ATL source: $src"
+          $donor = Split-Path (Split-Path $atl.FullName -Parent) -Parent
+          Write-Host "ATL donor: $donor"
           $toolsets = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*" -Directory | ForEach-Object { $_.FullName }
           foreach ($ts in $toolsets) {
-            $dst = Join-Path $ts "atlmfc\include"
-            if (Test-Path (Join-Path $dst "atlbase.h")) {
-              Write-Host "OK, ATL already in $ts"
+            $dst = Join-Path $ts "atlmfc"
+            $haveHeader = Test-Path (Join-Path $dst "include\atlbase.h")
+            $haveLib = Test-Path (Join-Path $dst "lib\x64\atls.lib")
+            if ($haveHeader -and $haveLib) {
+              Write-Host "OK, ATL present in $ts"
               continue
             }
-            Write-Host "Copying ATL headers into $ts"
+            Write-Host "Copying ATL into $ts"
             New-Item -ItemType Directory -Force -Path $dst | Out-Null
-            Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force
-            if (-not (Test-Path (Join-Path $dst "atlbase.h"))) {
-              Write-Host "Failed to place ATL headers into $ts"
+            Copy-Item -Path (Join-Path $donor "*") -Destination $dst -Recurse -Force
+            if (-not (Test-Path (Join-Path $dst "include\atlbase.h"))) {
+              Write-Host "ATL headers are missing in $ts"
               exit 1
             }
+            if (-not (Test-Path (Join-Path $dst "lib\x64\atls.lib"))) {
+              Write-Host "ATL libs are missing in $ts"
+              exit 1
+            }
+            Write-Host "ATL ready in $ts"
           }
-          Write-Host "ATL headers are in place for all toolsets"
+          Write-Host "ATL is available for all toolsets"
 
       - name: Libraries.
         id: libs
