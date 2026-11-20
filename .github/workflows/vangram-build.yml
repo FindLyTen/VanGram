@@ -158,7 +158,7 @@ jobs:
       - name: Ensure ATL headers (needed by breakpad Release build).
         shell: pwsh
         run: |
-          $atl = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*tlmfc\includetlbase.h" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $atl = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($atl) {
             Write-Host "ATL present: $($atl.FullName)"
             exit 0
@@ -166,17 +166,25 @@ jobs:
           Write-Host "ATL not found, installing VC.ATLMFC component..."
           $installer = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe"
           $vs = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\Common7\IDE\devenv.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $vs) { Write-Host "Visual Studio install not found"; exit 1 }
+          if (-not $vs) {
+            Write-Host "Visual Studio install not found"
+            exit 1
+          }
           $installPath = Split-Path (Split-Path (Split-Path $vs.FullName -Parent) -Parent) -Parent
           Write-Host "Install path: $installPath"
-          $p = Start-Process -FilePath $installer -ArgumentList @(
+          $proc = Start-Process -FilePath $installer -ArgumentList @(
             'modify', '--installPath', $installPath,
             '--add', 'Microsoft.VisualStudio.Component.VC.ATLMFC',
             '--quiet', '--norestart', '--nocache'
           ) -Wait -PassThru
-          Write-Host "installer exit code: $($p.ExitCode)"
-          $atl = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*tlmfc\includetlbase.h" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($atl) { Write-Host "ATL installed: $($atl.FullName)" } else { Write-Host "ATL still missing"; exit 1 }
+          Write-Host "installer exit code: $($proc.ExitCode)"
+          $atl = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($atl) {
+            Write-Host "ATL installed: $($atl.FullName)"
+          } else {
+            Write-Host "ATL still missing"
+            exit 1
+          }
 
       - name: Libraries.
         id: libs
