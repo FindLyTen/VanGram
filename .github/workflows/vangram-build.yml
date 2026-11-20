@@ -158,7 +158,11 @@ jobs:
       - name: Libraries.
         id: libs
         run: |
-          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-release silent qt6
+          if /I "%BUILD_CONFIG%"=="Debug" (
+            %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-release silent qt6
+          ) else (
+            %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent qt6
+          )
 
       - name: Free up some disk space.
         if: always()
