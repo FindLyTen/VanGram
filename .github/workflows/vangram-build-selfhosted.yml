@@ -1,0 +1,319 @@
+name: VanGram Build (Windows x64, self-hosted)
+
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        description: 'CMake build configuration'
+        required: false
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+  push:
+    branches:
+      - main
+      - client-batch-9
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'changelog.txt'
+      - 'LEGAL'
+      - 'LICENSE'
+
+permissions:
+  contents: write
+
+env:
+  UPLOAD_ARTIFACT: "true"
+  ONLY_CACHE: "false"
+  PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+  WIN_SDK: "10.0.26100.0"
+  TDESKTOP_API_ID: "2040"
+  TDESKTOP_API_HASH: "b18441a1ff607e10a989891a5462e627"
+
+jobs:
+  windows:
+    name: Windows x64 (Qt6, ${{ inputs.config || 'Release' }})
+    runs-on: [self-hosted, Windows, X64]
+    env:
+      BUILD_CONFIG: ${{ inputs.config || 'Release' }}
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Free up runner disk (unused toolchains).
+        shell: pwsh
+        run: |
+          $targets = @(
+            'C:\Android',
+            'C:\Program Files\Android',
+            'C:\Program Files (x86)\Android',
+            'C:\ghcup',
+            'C:\mingw64',
+            'C:\hostedtoolcache\windows',
+            'C:\Program Files\Eclipse Foundation',
+            'C:\Program Files\Saxonica',
+            'C:\Program Files\Amazon AWS'
+          )
+          foreach ($t in $targets) {
+            if (Test-Path $t) {
+              Write-Host "Removing $t"
+              Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
+            }
+          }
+          Get-PSDrive C | Format-Table Used,Free
+
+      - name: Prepare directories.
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Restore Python (wiped by disk cleanup).
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: sccache (compiler cache).
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Get repository name.
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
+
+      - name: Clone.
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}/${{ env.REPO_NAME }}
+
+      - name: First set up.
+        shell: bash
+        run: |
+          echo "SDK=$WIN_SDK" >> $GITHUB_ENV
+
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake || true
+
+          echo "$(sha256sum $TBUILD/$REPO_NAME/$PREPARE_PATH | awk '{ print $1 }')" >> CACHE_KEY.txt
+          echo "$WIN_SDK" >> CACHE_KEY.txt
+          echo "qt6" >> CACHE_KEY.txt
+          echo "libs-both-configs-1" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
+
+          echo "Configurate git for cherry-picks."
+          git config --global user.email "vangram@local"
+          git config --global user.name "VanGram CI"
+
+          echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
+          echo "SCCACHE_GHA_CACHE_SIZE=8G" >> $GITHUB_ENV
+          echo "SCCACHE_GHA_CACHE_READ_ONLY=false" >> $GITHUB_ENV
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        name: Native Tools Command Prompt.
+        with:
+          arch: x64
+          sdk: ${{ env.WIN_SDK }}
+          toolset: 14.44
+
+      - name: NuGet sources.
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: ThirdParty cache (restore).
+        id: cache-third-party
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.TBUILD }}/ThirdParty
+          key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-${{ runner.arch }}-third-party-
+
+      - name: Libraries cache (restore).
+        id: cache-libs
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.LibrariesPath }}/*
+            !${{ env.LibrariesPath }}/cache_keys
+            !${{ env.LibrariesPath }}/[qQ]t[_-]*
+            ${{ env.LibrariesPath }}/cache_keys/*
+            !${{ env.LibrariesPath }}/cache_keys/[qQ]t[_-]*
+          key: ${{ runner.OS }}-x64-libs-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-x64-libs-
+
+      - name: Qt cache (restore).
+        id: cache-qt
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.LibrariesPath }}/[qQ]t[_-]*
+            ${{ env.LibrariesPath }}/cache_keys/[qQ]t[_-]*
+          key: ${{ runner.OS }}-x64-qt6-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-x64-qt6-
+
+      - name: Ensure ATL for every build toolset (breakpad Release).
+        shell: pwsh
+        run: |
+          $atl = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\atlmfc\include\atlbase.h" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $atl) {
+            Write-Host "No ATL anywhere on the image"
+            exit 1
+          }
+          $donor = Split-Path (Split-Path $atl.FullName -Parent) -Parent
+          Write-Host "ATL donor: $donor"
+          $toolsets = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*" -Directory | ForEach-Object { $_.FullName }
+          foreach ($ts in $toolsets) {
+            $dst = Join-Path $ts "atlmfc"
+            $haveHeader = Test-Path (Join-Path $dst "include\atlbase.h")
+            $haveLib = Test-Path (Join-Path $dst "lib\x64\atls.lib")
+            if ($haveHeader -and $haveLib) {
+              Write-Host "OK, ATL present in $ts"
+              continue
+            }
+            Write-Host "Copying ATL into $ts"
+            New-Item -ItemType Directory -Force -Path $dst | Out-Null
+            Copy-Item -Path (Join-Path $donor "*") -Destination $dst -Recurse -Force
+            if (-not (Test-Path (Join-Path $dst "include\atlbase.h"))) {
+              Write-Host "ATL headers are missing in $ts"
+              exit 1
+            }
+            if (-not (Test-Path (Join-Path $dst "lib\x64\atls.lib"))) {
+              Write-Host "ATL libs are missing in $ts"
+              exit 1
+            }
+            Write-Host "ATL ready in $ts"
+          }
+          Write-Host "ATL is available for all toolsets"
+
+      - name: Libraries.
+        id: libs
+        run: |
+          if /I "%BUILD_CONFIG%"=="Debug" (
+            %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-release silent qt6
+          ) else (
+            %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent qt6
+          )
+
+      - name: Free up some disk space.
+        if: always()
+        shell: bash
+        run: find $LibrariesPath '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' ')' -type f ')' -o -empty ')' -delete
+
+      - name: ThirdParty cache (save, survives build failure).
+        if: always() && steps.cache-third-party.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.TBUILD }}/ThirdParty
+          key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Libraries cache (save, survives build failure).
+        if: always() && steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.LibrariesPath }}/*
+            !${{ env.LibrariesPath }}/cache_keys
+            !${{ env.LibrariesPath }}/[qQ]t[_-]*
+            ${{ env.LibrariesPath }}/cache_keys/*
+            !${{ env.LibrariesPath }}/cache_keys/[qQ]t[_-]*
+          key: ${{ runner.OS }}-x64-libs-${{ env.CACHE_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Qt cache (save, survives build failure).
+        if: always() && steps.cache-qt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.LibrariesPath }}/[qQ]t[_-]*
+            ${{ env.LibrariesPath }}/cache_keys/[qQ]t[_-]*
+          key: ${{ runner.OS }}-x64-qt6-${{ env.CACHE_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: VanGram build.
+        if: env.ONLY_CACHE == 'false'
+        run: |
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          set CONFIG_FLAGS=-D CMAKE_CXX_FLAGS_RELEASE="/O2 /Ob2 /DNDEBUG /Z7" -D CMAKE_EXE_LINKER_FLAGS="/DEBUG /OPT:REF /OPT:ICF dnsapi.lib"
+          if /I "%BUILD_CONFIG%"=="Debug" set CONFIG_FLAGS=-D CMAKE_CXX_FLAGS_DEBUG="/Z7 /Ob0 /Od /RTC1" -D CMAKE_EXE_LINKER_FLAGS="dnsapi.lib"
+
+          call configure.bat ^
+          x64 ^
+          qt6 ^
+          -D TDESKTOP_API_ID=%TDESKTOP_API_ID% ^
+          -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH% ^
+          -D CMAKE_C_COMPILER_LAUNCHER=sccache ^
+          -D CMAKE_CXX_COMPILER_LAUNCHER=sccache ^
+          -D CMAKE_CONFIGURATION_TYPES=%BUILD_CONFIG% ^
+          %CONFIG_FLAGS% ^
+          -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF ^
+          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF
+
+          cmake --build ..\out --config %BUILD_CONFIG% --parallel
+
+      - name: Move artifact.
+        if: env.UPLOAD_ARTIFACT == 'true'
+        run: |
+          set OUT=%TBUILD%\%REPO_NAME%\out\%BUILD_CONFIG%
+          mkdir artifact
+          move %OUT%\AyuGram.exe artifact\Vangram.exe
+          if exist %OUT%\Updater.exe move %OUT%\Updater.exe artifact\
+
+      - name: Collect PDB.
+        if: always() && env.UPLOAD_ARTIFACT == 'true'
+        shell: cmd
+        continue-on-error: true
+        run: |
+          set OUT=%TBUILD%\%REPO_NAME%\out\%BUILD_CONFIG%
+          mkdir pdb
+          dir %OUT%\*.pdb
+          copy %OUT%\AyuGram.pdb pdb\
+          copy %OUT%\Updater.pdb pdb\
+
+      - uses: actions/upload-artifact@v4
+        name: Upload PDB artifact.
+        if: always() && env.UPLOAD_ARTIFACT == 'true'
+        continue-on-error: true
+        with:
+          name: VanGram-pdb-${{ env.BUILD_CONFIG }}
+          path: pdb/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        name: Upload artifact.
+        if: env.UPLOAD_ARTIFACT == 'true'
+        with:
+          name: VanGram-windows-x64-${{ env.BUILD_CONFIG }}
+          path: artifact/
+          retention-days: 30
+
+      - name: Publish rolling release (self-update source, main only)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vh = Get-Content (Join-Path $env:TBUILD "$env:REPO_NAME\Telegram\SourceFiles\core\version.h") -Raw
+          $ver    = [int](([regex]::Match($vh, 'AppVersion\s*=\s*(\d+)')).Groups[1].Value)
+          $verStr = ([regex]::Match($vh, 'AppVersionStr\s*=\s*"([^"]+)"')).Groups[1].Value
+          $tag = "v$verStr"
+          Compress-Archive -Path artifact\* -DestinationPath VanGram-windows-x64.zip -Force
+          $repo = $env:GITHUB_REPOSITORY
+          try { gh release delete $tag --repo $repo --yes --cleanup-tag } catch {}
+          gh release create $tag VanGram-windows-x64.zip `
+            --repo $repo `
+            --title "VanGram $verStr" `
+            --notes "Automated build of VanGram $verStr (self-update source)." `
+            --latest
+          $url  = "https://github.com/$repo/releases/download/$tag/VanGram-windows-x64.zip"
+          $size = (Get-Item VanGram-windows-x64.zip).Length
+          @{ version = $ver; url = $url; size = $size } |
+            ConvertTo-Json -Compress |
+            Out-File -Encoding utf8 manifest.json
+          gh release upload $tag manifest.json --repo $repo --clobber
+
