@@ -15,6 +15,7 @@ namespace {
 constexpr auto kPrimaryUrl = "";
 constexpr auto kExteraUrl = "https://api.exteragram.app/api/v1/profiles/compact";
 constexpr auto kFetchTimeout = 15 * 1000;
+constexpr auto kStartupDelay = 90 * 1000;
 
 }
 
@@ -34,11 +35,14 @@ void RCManager::start() {
 	DEBUG_LOG(("RCManager: starting"));
 	_manager = std::make_unique<QNetworkAccessManager>();
 
-	makeRequest();
-
 	_timer = new QTimer(this);
 	connect(_timer, &QTimer::timeout, this, &RCManager::makeRequest);
 	_timer->start(60 * 60 * 1000); // 1 hour
+
+	// Do not compete with the application startup: the first request used to
+	// run before the UI was ready and, on a slow network, blocked the startup
+	// path with a retry chain. The map is not needed immediately.
+	QTimer::singleShot(kStartupDelay, this, [=] { makeRequest(); });
 }
 
 void RCManager::makeRequest() {
