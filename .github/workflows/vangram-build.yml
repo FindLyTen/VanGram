@@ -2,18 +2,9 @@ name: VanGram Build (Windows x64)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'changelog.txt'
-      - 'LEGAL'
-      - 'LICENSE'
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   UPLOAD_ARTIFACT: "true"
@@ -26,7 +17,7 @@ env:
 jobs:
   windows:
     name: Windows x64 (Qt6, Debug)
-    runs-on: windows-latest
+    runs-on: [self-hosted, windows, x64]
 
     defaults:
       run:
