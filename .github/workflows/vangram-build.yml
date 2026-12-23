@@ -1,5 +1,7 @@
 name: VanGram Build (Windows x64)
 
+# Manual start only, own runner only, never publishes a release.
+# Do not add push/pull_request triggers or GitHub-hosted Windows runners.
 on:
   workflow_dispatch:
     inputs:
@@ -11,19 +13,9 @@ on:
         options:
           - Release
           - Debug
-  push:
-    branches:
-      - main
-      - client-batch-9
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'changelog.txt'
-      - 'LEGAL'
-      - 'LICENSE'
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   UPLOAD_ARTIFACT: "true"
@@ -36,7 +28,7 @@ env:
 jobs:
   windows:
     name: Windows x64 (Qt6, ${{ inputs.config || 'Release' }})
-    runs-on: windows-latest
+    runs-on: [self-hosted, Windows, X64]
     env:
       BUILD_CONFIG: ${{ inputs.config || 'Release' }}
 
@@ -45,36 +37,14 @@ jobs:
         shell: cmd
 
     steps:
-      - name: Free up runner disk (unused toolchains).
-        shell: pwsh
-        run: |
-          $targets = @(
-            'C:\Android',
-            'C:\Program Files\Android',
-            'C:\Program Files (x86)\Android',
-            'C:\ghcup',
-            'C:\mingw64',
-            'C:\hostedtoolcache\windows',
-            'C:\Program Files\Eclipse Foundation',
-            'C:\Program Files\Saxonica',
-            'C:\Program Files\Amazon AWS'
-          )
-          foreach ($t in $targets) {
-            if (Test-Path $t) {
-              Write-Host "Removing $t"
-              Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
-            }
-          }
-          Get-PSDrive C | Format-Table Used,Free
-
       - name: Prepare directories.
         run: |
-          mkdir %userprofile%\TBuild\Libraries
-          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          if not exist %userprofile%\TBuild\Libraries mkdir %userprofile%\TBuild\Libraries
+          if not exist %GITHUB_WORKSPACE%\TBuild mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
           echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
           echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
 
-      - name: Restore Python (wiped by disk cleanup).
+      - name: Python.
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -99,15 +69,18 @@ jobs:
 
           sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake || true
 
+          rm -f CACHE_KEY.txt
           echo "$(sha256sum $TBUILD/$REPO_NAME/$PREPARE_PATH | awk '{ print $1 }')" >> CACHE_KEY.txt
           echo "$WIN_SDK" >> CACHE_KEY.txt
           echo "qt6" >> CACHE_KEY.txt
           echo "libs-both-configs-1" >> CACHE_KEY.txt
           echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
 
-          echo "Configurate git for cherry-picks."
-          git config --global user.email "vangram@local"
-          git config --global user.name "VanGram CI"
+          echo "Git identity for cherry-picks (this job only)."
+          for who in AUTHOR COMMITTER; do
+            echo "GIT_${who}_NAME=VanGram CI" >> $GITHUB_ENV
+            echo "GIT_${who}_EMAIL=vangram@local" >> $GITHUB_ENV
+          done
 
           echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
           echo "SCCACHE_GHA_CACHE_SIZE=8G" >> $GITHUB_ENV
@@ -258,6 +231,7 @@ jobs:
         if: env.UPLOAD_ARTIFACT == 'true'
         run: |
           set OUT=%TBUILD%\%REPO_NAME%\out\%BUILD_CONFIG%
+          if exist artifact rmdir /s /q artifact
           mkdir artifact
           move %OUT%\AyuGram.exe artifact\Vangram.exe
           if exist %OUT%\Updater.exe move %OUT%\Updater.exe artifact\
@@ -268,6 +242,7 @@ jobs:
         continue-on-error: true
         run: |
           set OUT=%TBUILD%\%REPO_NAME%\out\%BUILD_CONFIG%
+          if exist pdb rmdir /s /q pdb
           mkdir pdb
           dir %OUT%\*.pdb
           copy %OUT%\AyuGram.pdb pdb\
@@ -290,30 +265,3 @@ jobs:
           name: VanGram-windows-x64-${{ env.BUILD_CONFIG }}
           path: artifact/
           retention-days: 30
-
-      - name: Publish rolling release (self-update source, main only)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $vh = Get-Content (Join-Path $env:TBUILD "$env:REPO_NAME\Telegram\SourceFiles\core\version.h") -Raw
-          $ver    = [int](([regex]::Match($vh, 'AppVersion\s*=\s*(\d+)')).Groups[1].Value)
-          $verStr = ([regex]::Match($vh, 'AppVersionStr\s*=\s*"([^"]+)"')).Groups[1].Value
-          $tag = "v$verStr"
-          Compress-Archive -Path artifact\* -DestinationPath VanGram-windows-x64.zip -Force
-          $repo = $env:GITHUB_REPOSITORY
-          try { gh release delete $tag --repo $repo --yes --cleanup-tag } catch {}
-          gh release create $tag VanGram-windows-x64.zip `
-            --repo $repo `
-            --title "VanGram $verStr" `
-            --notes "Automated build of VanGram $verStr (self-update source)." `
-            --latest
-          $url  = "https://github.com/$repo/releases/download/$tag/VanGram-windows-x64.zip"
-          $size = (Get-Item VanGram-windows-x64.zip).Length
-          @{ version = $ver; url = $url; size = $size } |
-            ConvertTo-Json -Compress |
-            Out-File -Encoding utf8 manifest.json
-          gh release upload $tag manifest.json --repo $repo --clobber
-
